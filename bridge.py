@@ -1,66 +1,56 @@
 """
-╔══════════════════════════════════════════════════════════════════╗
-║           PocketMind Bridge Server — bridge.py                   ║
-║      Part of the Fluid Fortune / Pisces Moon Ecosystem           ║
-╠══════════════════════════════════════════════════════════════════╣
-║  This is the FastAPI server that sits between the ESP32-S3       ║
-║  PocketMind device and your existing Claude.ai / Gemini Pro      ║
-║  browser sessions running in Chromium on the VM.                 ║
-║                                                                  ║
-║  The device sends a message. The bridge types it into the        ║
-║  active browser session. The browser session responds.           ║
-║  The bridge sends the response back to the device.               ║
-║                                                                  ║
-║  No API keys. No extra cost. Your subscriptions do the work.     ║
-╚══════════════════════════════════════════════════════════════════╝
+THE LIGHTHOUSE — bridge.py
+Copyright (C) 2026 Eric Becker / Fluid Fortune
+SPDX-License-Identifier: AGPL-3.0-or-later
 
-Usage:
-    python bridge.py
+Architecture:
+    User runs: python bridge.py
+    Six visible Chromium browsers open
+    User is logged into all six with their subscriptions
+    HTTP requests come in via FastAPI on port 8000
+    Bridge types into the visible browser at human speed
+    Bridge reads whatever the browser displays back
+    Returns it via HTTP
 
-    Optional flags:
-    --host      Host to bind to (default: 0.0.0.0)
-    --port      Port to bind to (default: 8000)
-    --target    Default AI target: claude | gemini (default: claude)
-    --debug     Enable debug logging
+That's it. No headless. No xvfb. No systemd. No tricks.
+Just real browsers being used by a Python helper.
+
+YOUR SIGNAL. YOUR SHORE.
 """
 
 import asyncio
-import argparse
 import logging
 import json
 import time
+import signal
+import sys
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import uvicorn
 
-from claude_bridge import ClaudeBridge
-from gemini_bridge import GeminiBridge
+from bridges.claude import ClaudeBridge
+from bridges.gemini import GeminiBridge
+from bridges.chatgpt import ChatGPTBridge
+from bridges.deepseek import DeepSeekBridge
+from bridges.perplexity import PerplexityBridge
+from bridges.copilot import CopilotBridge
 from memory import MemoryManager
 
-# ─────────────────────────────────────────────────────────────────
-# LOGGING
-# ─────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
+    datefmt="%H:%M:%S"
 )
-log = logging.getLogger("pocketmind.bridge")
+log = logging.getLogger("lighthouse")
 
 # ─────────────────────────────────────────────────────────────────
 # FASTAPI APP
 # ─────────────────────────────────────────────────────────────────
-app = FastAPI(
-    title="PocketMind Bridge",
-    description="Phantom-compatible bridge between ESP32 PocketMind device and Claude.ai / Gemini Pro",
-    version="1.0.0"
-)
-
+app = FastAPI(title="The Lighthouse", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -71,21 +61,17 @@ app.add_middleware(
 # ─────────────────────────────────────────────────────────────────
 # GLOBAL STATE
 # ─────────────────────────────────────────────────────────────────
-bridges = {}          # target_name -> bridge instance
-memory  = None        # MemoryManager instance
+bridges = {}
+memory = None
 startup_time = None
 
 # ─────────────────────────────────────────────────────────────────
-# REQUEST / RESPONSE MODELS
+# REQUEST MODELS
 # ─────────────────────────────────────────────────────────────────
 class ChatRequest(BaseModel):
     message: str
-    target: str = "claude"      # "claude" or "gemini"
-    device_id: str = "pocketmind"
-
-class IdeaRequest(BaseModel):
-    text: str
-    device_id: str = "pocketmind"
+    target: str = "claude"
+    device_id: str = "default"
 
 class ChatResponse(BaseModel):
     response: str
@@ -93,116 +79,61 @@ class ChatResponse(BaseModel):
     timestamp: str
     duration_ms: int
 
-class StatusResponse(BaseModel):
-    status: str
-    uptime_seconds: int
-    bridges: dict
-    memory_ok: bool
-    timestamp: str
-
 # ─────────────────────────────────────────────────────────────────
-# STARTUP / SHUTDOWN
+# ENDPOINTS
 # ─────────────────────────────────────────────────────────────────
-@app.on_event("startup")
-async def startup():
-    global bridges, memory, startup_time
-    startup_time = time.time()
-    log.info("PocketMind Bridge starting up...")
-
-    # Init memory manager
-    memory = MemoryManager()
-    log.info(f"Memory manager ready — logs at: {memory.log_dir}")
-
-    # Init bridges (they launch Chromium sessions)
-    bridges["claude"] = ClaudeBridge()
-    bridges["gemini"] = GeminiBridge()
-
-    # Start browser sessions
-    for name, bridge in bridges.items():
-        try:
-            await bridge.start()
-            log.info(f"✓ {name} bridge ready")
-        except Exception as e:
-            log.error(f"✗ {name} bridge failed to start: {e}")
-
-    log.info("PocketMind Bridge ready — listening for device connections")
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    log.info("PocketMind Bridge shutting down...")
-    for name, bridge in bridges.items():
-        try:
-            await bridge.stop()
-            log.info(f"✓ {name} bridge stopped")
-        except Exception as e:
-            log.error(f"✗ {name} bridge stop error: {e}")
-
-
-# ─────────────────────────────────────────────────────────────────
-# ROUTES
-# ─────────────────────────────────────────────────────────────────
+@app.get("/")
+async def root():
+    return {
+        "service": "The Lighthouse",
+        "version": "2.0.0",
+        "tagline": "YOUR SIGNAL. YOUR SHORE.",
+        "uptime_seconds": int(time.time() - startup_time) if startup_time else 0,
+        "bridges": {name: b.is_ready() for name, b in bridges.items()},
+    }
 
 @app.get("/health")
 async def health():
-    """Quick health check — ESP32 polls this to verify server is alive."""
-    return {"status": "ok", "timestamp": datetime.now().isoformat()}
+    ready_count = sum(1 for b in bridges.values() if b.is_ready())
+    return {
+        "status": "ok" if ready_count > 0 else "starting",
+        "bridges_ready": ready_count,
+        "bridges_total": len(bridges),
+    }
 
-
-@app.get("/status", response_model=StatusResponse)
+@app.get("/status")
 async def status():
-    """Full status — bridge states, uptime, memory."""
-    bridge_states = {}
-    for name, bridge in bridges.items():
-        bridge_states[name] = bridge.get_status()
-
-    return StatusResponse(
-        status="ok",
-        uptime_seconds=int(time.time() - startup_time) if startup_time else 0,
-        bridges=bridge_states,
-        memory_ok=memory is not None,
-        timestamp=datetime.now().isoformat()
-    )
-
+    return {
+        "uptime_seconds": int(time.time() - startup_time) if startup_time else 0,
+        "bridges": {name: b.get_status() for name, b in bridges.items()},
+        "timestamp": datetime.now().isoformat(),
+    }
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
-    """
-    Main endpoint. ESP32 sends a message here.
-    Bridge types it into the active browser session.
-    Returns the AI response.
-    """
     target = req.target.lower()
 
     if target not in bridges:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown target '{target}'. Valid targets: {list(bridges.keys())}"
-        )
+        raise HTTPException(400, f"Unknown target. Available: {list(bridges.keys())}")
 
     bridge = bridges[target]
-
     if not bridge.is_ready():
-        raise HTTPException(
-            status_code=503,
-            detail=f"{target} bridge is not ready. Check that Chromium is running and logged in."
-        )
+        raise HTTPException(503, f"{target} bridge not ready. Check the browser is open and logged in.")
 
-    log.info(f"[{target}] Device '{req.device_id}' → '{req.message[:60]}...'")
+    log.info(f"[{target}] {req.device_id}: {req.message[:80]}")
 
     t_start = time.time()
     try:
         response = await bridge.send_message(req.message)
     except Exception as e:
-        log.error(f"[{target}] Bridge error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        log.error(f"[{target}] Error: {e}")
+        raise HTTPException(500, str(e))
 
     duration_ms = int((time.time() - t_start) * 1000)
     timestamp = datetime.now().isoformat()
 
-    log.info(f"[{target}] Response in {duration_ms}ms: '{response[:60]}...'")
+    log.info(f"[{target}] Response in {duration_ms}ms: {response[:80]}")
 
-    # Save to memory (Phantom-compatible JSONL format)
     if memory:
         memory.log_exchange(
             device_id=req.device_id,
@@ -210,105 +141,95 @@ async def chat(req: ChatRequest):
             user_message=req.message,
             ai_response=response,
             timestamp=timestamp,
-            duration_ms=duration_ms
+            duration_ms=duration_ms,
         )
 
     return ChatResponse(
         response=response,
         target=target,
         timestamp=timestamp,
-        duration_ms=duration_ms
+        duration_ms=duration_ms,
     )
-
-
-@app.post("/idea")
-async def capture_idea(req: IdeaRequest):
-    """
-    Rorolee-style idea capture. Device sends a quick thought.
-    Bridge sends it to Claude with a structuring prompt.
-    Returns structured version + saves to ideas log.
-    """
-    target = "claude"   # Ideas always go to Claude
-    bridge = bridges.get(target)
-
-    if not bridge or not bridge.is_ready():
-        # Fallback: save raw idea even if bridge is down
-        if memory:
-            memory.log_idea(req.text, structured=None)
-        return {"saved": True, "structured": None, "raw": req.text}
-
-    # Ask Claude to structure the idea
-    structuring_prompt = (
-        f"I just had an idea I want to capture quickly. "
-        f"Please structure this into a clear, actionable note with a title, "
-        f"one sentence summary, and 2-3 bullet points of next steps. "
-        f"Keep it concise. The idea: {req.text}"
-    )
-
-    try:
-        structured = await bridge.send_message(structuring_prompt)
-    except Exception as e:
-        log.error(f"Idea structuring failed: {e}")
-        structured = None
-
-    if memory:
-        memory.log_idea(req.text, structured=structured)
-
-    return {
-        "saved": True,
-        "raw": req.text,
-        "structured": structured
-    }
-
-
-@app.get("/history")
-async def get_history(limit: int = 20, target: str = None):
-    """
-    Returns recent conversation history.
-    ESP32 can use this to show past exchanges on device.
-    """
-    if not memory:
-        return {"history": []}
-
-    history = memory.get_recent(limit=limit, target=filter)
-    return {"history": history, "count": len(history)}
-
 
 @app.post("/reload_selectors")
 async def reload_selectors():
-    """
-    Hot-reload selectors.json without restarting the server.
-    Call this when Claude.ai or Gemini updates their UI.
-    """
-    reloaded = []
-    for name, bridge in bridges.items():
-        try:
-            bridge.reload_selectors()
-            reloaded.append(name)
-        except Exception as e:
-            log.error(f"Selector reload failed for {name}: {e}")
-
-    return {"reloaded": reloaded}
-
+    for bridge in bridges.values():
+        bridge.reload_selectors()
+    return {"reloaded": True}
 
 # ─────────────────────────────────────────────────────────────────
-# ENTRY POINT
+# STARTUP / SHUTDOWN
+# ─────────────────────────────────────────────────────────────────
+@app.on_event("startup")
+async def startup():
+    global memory, startup_time, bridges
+    startup_time = time.time()
+
+    print()
+    print("=" * 60)
+    print("  THE LIGHTHOUSE")
+    print("  Your Signal. Your Shore.")
+    print("=" * 60)
+    print()
+    print("  Six browsers will open. Make sure you're logged into:")
+    print("    • Claude.ai")
+    print("    • Gemini")
+    print("    • ChatGPT")
+    print("    • DeepSeek")
+    print("    • Perplexity")
+    print("    • Copilot")
+    print()
+    print("  If a browser asks for login, log in. Sessions are saved.")
+    print("  Press Ctrl+C to shut down cleanly.")
+    print()
+    print("=" * 60)
+    print()
+
+    memory = MemoryManager(Path(__file__).parent / "memory")
+
+    # Initialize all six bridges
+    bridges["claude"] = ClaudeBridge()
+    bridges["gemini"] = GeminiBridge()
+    bridges["chatgpt"] = ChatGPTBridge()
+    bridges["deepseek"] = DeepSeekBridge()
+    bridges["perplexity"] = PerplexityBridge()
+    bridges["copilot"] = CopilotBridge()
+
+    # Start them in parallel — six browsers opening at once
+    log.info("Opening six browsers...")
+    await asyncio.gather(
+        *(b.start() for b in bridges.values()),
+        return_exceptions=True
+    )
+
+    ready = [n for n, b in bridges.items() if b.is_ready()]
+    log.info(f"Bridges ready: {ready}")
+    log.info(f"Lighthouse is lit. Listening on port 8000.")
+
+@app.on_event("shutdown")
+async def shutdown():
+    log.info("Shutting down — closing all browsers...")
+    for bridge in bridges.values():
+        try:
+            await bridge.stop()
+        except Exception as e:
+            log.warning(f"Error closing bridge: {e}")
+    log.info("All browsers closed. Goodbye.")
+
+# ─────────────────────────────────────────────────────────────────
+# MAIN
 # ─────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="PocketMind Bridge Server")
-    parser.add_argument("--host",   default="0.0.0.0",  help="Host to bind")
-    parser.add_argument("--port",   default=8000, type=int, help="Port to bind")
-    parser.add_argument("--debug",  action="store_true",  help="Debug logging")
-    args = parser.parse_args()
+    # Trap Ctrl+C cleanly
+    def handle_sigint(signum, frame):
+        print("\n\nShutting down... please wait.\n")
+        sys.exit(0)
 
-    if args.debug:
-        logging.getLogger().setLevel(logging.DEBUG)
+    signal.signal(signal.SIGINT, handle_sigint)
 
-    log.info(f"Starting PocketMind Bridge on {args.host}:{args.port}")
     uvicorn.run(
-        "bridge:app",
-        host=args.host,
-        port=args.port,
-        reload=False,
-        log_level="debug" if args.debug else "info"
+        app,
+        host="0.0.0.0",
+        port=8000,
+        log_level="info",
     )

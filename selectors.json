@@ -1,24 +1,26 @@
 {
-  "_comment": "Update these selectors when Claude.ai or Gemini update their UI. No code changes needed — just edit this file and call POST /reload_selectors on the bridge server.",
-  "_last_verified": "April 2026",
-
   "claude": {
-    "_notes": "Claude.ai uses contenteditable div for input. Response blocks have data-testid attributes.",
-    "input_box":            "div[contenteditable='true'][data-placeholder], div[contenteditable='true'].ProseMirror, div[contenteditable='true']",
-    "send_button":          "button[aria-label='Send message'], button[data-testid='send-button']",
-    "stop_button":          "button[aria-label='Stop'], button[aria-label='Stop generating']",
-    "response_block":       "div[data-testid='assistant-message'], .font-claude-message, [data-message-author-role='assistant'] .prose",
-    "streaming_indicator":  "button[aria-label='Stop'], button[aria-label='Stop generating']",
-    "new_chat_button":      "button[aria-label='New chat'], a[href='/new']"
+    "input_box": "div[contenteditable='true']",
+    "response_block": "div.font-claude-message, [data-testid='assistant-message']"
   },
-
   "gemini": {
-    "_notes": "Gemini uses rich-textarea with contenteditable. Response blocks are model-response elements.",
-    "input_box":            "rich-textarea div[contenteditable='true'], div[contenteditable='true'][role='textbox'], .ql-editor",
-    "send_button":          "button[aria-label='Send message'], button.send-button, button[mattooltip='Send message']",
-    "stop_button":          "button[aria-label='Stop generating'], button[aria-label='Stop'], .stop-button",
-    "response_block":       "model-response .markdown, .response-content .markdown, .model-response-text div",
-    "streaming_indicator":  "button[aria-label='Stop generating'], .stop-generating-button",
-    "new_chat_button":      "a[aria-label='New chat'], button[aria-label='New chat']"
+    "input_box": "div.ql-editor[contenteditable='true'], rich-textarea div[contenteditable='true']",
+    "response_block": "message-content, .markdown"
+  },
+  "chatgpt": {
+    "input_box": "div#prompt-textarea, textarea[placeholder]",
+    "response_block": "div[data-message-author-role='assistant'] .markdown"
+  },
+  "deepseek": {
+    "input_box": "textarea#chat-input, div[contenteditable='true']",
+    "response_block": "div.ds-markdown, div.message-content"
+  },
+  "perplexity": {
+    "input_box": "textarea[placeholder*='Ask'], div[contenteditable='true']",
+    "response_block": "div.prose"
+  },
+  "copilot": {
+    "input_box": "textarea[placeholder*='Message'], div[contenteditable='true']",
+    "response_block": "div[data-content='ai-message']"
   }
 }
